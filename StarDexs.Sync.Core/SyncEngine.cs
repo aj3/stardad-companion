@@ -143,6 +143,7 @@ public sealed class SyncEngine(SyncApi api, StateStore store, InstallWriter writ
             await Stage(SyncStage.Checking);
             var status = await api.StatusAsync(token, cancel);
             TakeSchedule(state.Accounts[account!], status.Schedule);
+            state.Accounts[account!].RetryAt = null;
             state.Accounts[account!].BackupKeybinds=status.KeybindBackup;
             var keybindNote=status.KeybindBackup?await BackUpKeybindsAsync(state,account!,token,status.Patch,cancel):"";
             keybindNote+=status.CharacterBackup?await BackUpCharactersAsync(state,token,cancel):"";
@@ -190,6 +191,14 @@ public sealed class SyncEngine(SyncApi api, StateStore store, InstallWriter writ
         {
             store.Unlink(state, account!);
             return Done(state, new SyncReport("This PC was unlinked from that account. Link it again to carry on.", NotLinked: true));
+        }
+        catch (SiteBusyException busy) when (account is not null && state.Accounts.ContainsKey(account))
+        {
+            var wait = busy.Wait();
+            var report = Done(state, new SyncReport($"StarDad is busy. Companion will try again in about {Math.Max(1, (int)Math.Round(wait.TotalMinutes))} minutes."));
+            state.Accounts[account].RetryAt = DateTimeOffset.UtcNow + wait;
+            store.Save(state);
+            return report;
         }
         catch (HttpRequestException)
         {
@@ -575,7 +584,7 @@ public sealed class SyncEngine(SyncApi api, StateStore store, InstallWriter writ
         {
             if (linked.Schedule is not { } schedule || linked.ScheduleSince is not { } since) continue;
             var from = linked.LastSync is { } last && last > since ? last : since;
-            if (schedule.IsDue(from, now)) due.Add(id);
+            if (schedule.IsDue(from, now) || linked.RetryAt is { } retry && retry <= now) due.Add(id);
         }
         return due;
     }

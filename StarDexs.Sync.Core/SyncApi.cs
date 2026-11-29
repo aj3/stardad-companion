@@ -45,7 +45,7 @@ public sealed class SyncApi(HttpClient http)
 
     public static HttpClient CreateClient(Uri site, string version)
     {
-        var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = site, Timeout = TimeSpan.FromSeconds(90) };
+        var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.GZip }) { BaseAddress = site, Timeout = TimeSpan.FromSeconds(90) };
         client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("StarDexs-Companion", version));
         return client;
     }
@@ -290,6 +290,9 @@ public sealed class SyncApi(HttpClient http)
     private static void Check(HttpResponseMessage response)
     {
         if (response.StatusCode == HttpStatusCode.Unauthorized) throw new NotLinkedException();
+        if (response.StatusCode is HttpStatusCode.ServiceUnavailable or HttpStatusCode.TooManyRequests)
+            throw new SiteBusyException(response.Headers.RetryAfter is { } after
+                ? after.Delta ?? (after.Date is { } date ? date - DateTimeOffset.UtcNow : null) : null);
         response.EnsureSuccessStatusCode();
     }
 
@@ -299,4 +302,20 @@ public sealed class SyncApi(HttpClient http)
     private static string? OptionalText(JsonNode? body, string name) =>
         body?[name] is null ? null : body[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text
             : throw new HttpRequestException($"The StarDad website sent invalid {name}.");
+}
+
+/// <summary>The website asked Companion to come back later (503 or 429), maybe saying when.</summary>
+public sealed class SiteBusyException(TimeSpan? retryAfter) : HttpRequestException("The StarDad website is busy.")
+{
+    public TimeSpan? RetryAfter { get; } = retryAfter;
+
+    /// <summary>When to try again: what the site asked, kept between a minute and an hour, plus up to a minute
+    /// of spread so PCs told the same thing don't all come back at once.</summary>
+    public TimeSpan Wait(Random? random = null)
+    {
+        var asked = RetryAfter ?? TimeSpan.FromMinutes(5);
+        if (asked < TimeSpan.FromMinutes(1)) asked = TimeSpan.FromMinutes(1);
+        if (asked > TimeSpan.FromHours(1)) asked = TimeSpan.FromHours(1);
+        return asked + TimeSpan.FromSeconds((random ?? Random.Shared).Next(0, 61));
+    }
 }

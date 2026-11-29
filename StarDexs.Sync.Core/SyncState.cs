@@ -43,6 +43,8 @@ public sealed class LinkedAccount
     public DateTimeOffset? ScheduleSince { get; set; }
     /// <summary>This account's last sync, whoever started it; timed syncs count from it.</summary>
     public DateTimeOffset? LastSync { get; set; }
+    /// <summary>When the website was busy: try this account again at this time, before its next timed sync.</summary>
+    public DateTimeOffset? RetryAt { get; set; }
 }
 
 /// <summary>

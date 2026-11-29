@@ -410,6 +410,36 @@ public class SyncEngineTests
     }
 
     [Fact]
+    public async Task A_busy_website_brings_a_scheduled_sync_back_after_its_retry_time_not_the_full_interval()
+    {
+        using var setup = new Setup();
+        setup.Site.Schedule = """{"every_hours":6,"at_minute":null,"on_game_update":false}""";
+        setup.Site.FileBusySeconds = 120;
+        var report = await setup.Engine.RunAsync(One, CancellationToken.None);
+        Assert.Contains("busy", report.Message);
+        var retry = setup.Store.Load().Accounts[One].RetryAt!.Value;
+        Assert.InRange(retry - DateTimeOffset.UtcNow, TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(190));
+        Assert.Empty(setup.Engine.DueAccounts(DateTimeOffset.UtcNow));
+        Assert.Equal([One], setup.Engine.DueAccounts(retry.AddSeconds(1)));
+
+        setup.Site.FileBusySeconds = null; // the next contact clears it
+        await setup.Engine.RunAsync(One, CancellationToken.None);
+        Assert.Null(setup.Store.Load().Accounts[One].RetryAt);
+        Assert.Empty(setup.Engine.DueAccounts(DateTimeOffset.UtcNow.AddMinutes(10)));
+    }
+
+    [Theory]
+    [InlineData(null, 300)]
+    [InlineData(5, 60)]
+    [InlineData(120, 120)]
+    [InlineData(86400, 3600)]
+    public void A_busy_wait_keeps_between_a_minute_and_an_hour_plus_a_little_spread(int? askedSeconds, int baseSeconds)
+    {
+        var wait = new SiteBusyException(askedSeconds is { } s ? TimeSpan.FromSeconds(s) : null).Wait(new Random(1));
+        Assert.InRange(wait.TotalSeconds, baseSeconds, baseSeconds + 60);
+    }
+
+    [Fact]
     public async Task A_schedule_the_app_doesnt_know_is_treated_as_off()
     {
         using var setup = new Setup();

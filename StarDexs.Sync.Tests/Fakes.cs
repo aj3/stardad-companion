@@ -56,6 +56,8 @@ public sealed class FakeSite : HttpMessageHandler
     public HashSet<string> Completed { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>The "schedule" JSON the status call returns (null: none).</summary>
     public string Schedule { get; set; } = "null";
+    /// <summary>When set, the file download answers 503 with this Retry-After (seconds).</summary>
+    public int? FileBusySeconds { get; set; }
     /// <summary>The website's "Sync now", handed over once at the next check-in.</summary>
     public bool SyncRequested { get; set; }
     public bool KeybindBackup { get; set; }
@@ -87,12 +89,20 @@ public sealed class FakeSite : HttpMessageHandler
             "/api/sync/blueprints" => Json($$"""{"added":{{Keep(Owned, System.Text.Json.Nodes.JsonNode.Parse(body)!["owned"]!.AsArray().Select(b => b!["name"]!.GetValue<string>()))}}}"""),
             "/api/sync/completed" => Json($$"""{"added":{{Keep(Completed, System.Text.Json.Nodes.JsonNode.Parse(body)!["completed"]!.AsObject().Select(c => c.Key))}}}"""),
             "/api/sync/file/previous" => Previous is null ? new HttpResponseMessage(HttpStatusCode.NotFound) : FileResponse(Previous, "4.10.1-live.1"),
+            "/api/sync/file" when FileBusySeconds is { } busy => Busy(busy),
             "/api/sync/file" => FileResponse(File, Patch!),
             "/api/sync/checkin" => CheckIn(),
             "/api/sync/link/start" => Json("""{"code":"ABCD-1234","poll":"p1","link":"/link?code=ABCD-1234"}"""),
             "/api/sync/link/poll" => Json("""{"status":"ready","token":"t-123","account":"aaaaaaaaaaaaaaaa","name":"Pilot One"}"""),
             _ => Json("{}"),
         };
+    }
+
+    private static HttpResponseMessage Busy(int seconds)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(seconds));
+        return response;
     }
 
     private HttpResponseMessage CheckIn()
